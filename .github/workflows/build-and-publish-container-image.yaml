@@ -76,7 +76,7 @@ jobs:
     # HOME is /github/home, which user 1000 cannot write either: without a cache directory the plugin does not load
     # ("unknown command unittest for helm").
     - name: Run the unit tests of the chart
-      uses: docker://helmunittest/helm-unittest:4.3.0-1.2.1
+      uses: docker://helmunittest/helm-unittest:4.3.2-1.2.1
       env:
         HELM_CACHE_HOME: /tmp/helm/.config
       with:
