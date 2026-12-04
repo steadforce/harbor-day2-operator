@@ -51,7 +51,7 @@ env:
   IMAGE_NAME: harbor-day2-operator
   # Trivy version of all scan and SBOM steps, kept up to date by Renovate (customManagers in renovate.json).
   # renovate: datasource=github-releases depName=aquasecurity/trivy
-  SCANNER_TRIVY_VERSION: v0.76.2
+  SCANNER_TRIVY_VERSION: v0.77.0
 
 jobs:
   # Unit tests of the Helm chart (helm-unittest), on every run of this workflow. The job is independent of the image job on purpose:
