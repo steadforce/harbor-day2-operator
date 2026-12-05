@@ -1,6 +1,6 @@
 # uv for the build host. A plain `COPY --from=<image>` would take the target platform's
 # binary, which the build host cannot run without emulation.
-FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 # Runs on the build host for every target platform: uv downloads the target's wheels
 # directly, so multi-arch builds need no emulation. Keep the Python minor version in
