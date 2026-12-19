@@ -212,6 +212,22 @@ tests:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[*].matchExpressions[?(@.key == "node.kubernetes.io/worker")]
 
   # ---- annotations and labels
+  - it: adds no deployment annotations by default
+    asserts:
+      - notExists:
+          path: metadata.annotations
+
+  - it: adds the configured deployment annotations
+    set:
+      deployment.annotations:
+        reloader.stakater.com/auto: "true"
+    asserts:
+      - equal:
+          path: metadata.annotations["reloader.stakater.com/auto"]
+          value: "true"
+      - notExists:
+          path: spec.template.metadata.annotations
+
   - it: adds no pod annotations by default
     asserts:
       - notExists:
