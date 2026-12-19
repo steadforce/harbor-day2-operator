@@ -80,7 +80,8 @@ The following table lists the configurable parameters of the Harbor Day 2 Operat
 | configFiles | object | `{"enabled":false}` | Configuration files for the operator |
 | configFiles.enabled | bool | `false` | Specifies whether configuration files should be mounted |
 | configFolder | string | `"/usr/local/scripts"` | Configuration folder for the operator |
-| deployment | object | `{"labels":{},"podLabels":{},"selectorLabels":{}}` | Deployment labels for the operator |
+| deployment | object | `{"annotations":{},"labels":{},"podLabels":{},"selectorLabels":{}}` | Deployment configuration for the operator |
+| deployment.annotations | object | `{}` | Annotations to add to the deployment |
 | deployment.labels | object | `{}` | Labels to add to the deployment |
 | deployment.podLabels | object | `{}` | Labels to add to the pods |
 | deployment.selectorLabels | object | `{}` | Labels to add to the selector |
