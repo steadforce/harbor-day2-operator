@@ -49,6 +49,8 @@ podAnnotations: {}
 
 # -- Deployment labels for the operator
 deployment:
+  # -- Annotations to add to the deployment
+  annotations: {}
   # -- Labels to add to the deployment
   labels: {}
   # -- Labels to add to the pods
