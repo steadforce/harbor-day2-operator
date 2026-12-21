@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - 'chart/**'
-      - '.github/workflows/helm-docs.yml'
+      - '.github/workflows/helm-docs.yaml'
       - 'README.md'
   pull_request:
     branches:
@@ -14,7 +14,7 @@ on:
     paths:
       - 'chart/values.yaml'
       - 'chart/README.md.gotmpl'
-      - '.github/workflows/helm-docs.yml'
+      - '.github/workflows/helm-docs.yaml'
       - 'chart/README.md'
 
 jobs:
@@ -28,7 +28,16 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.ref || github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
+      # The token of a pull request from a fork cannot push to the fork: there the job only checks that the README is
+      # up to date and fails if it is not. In the repository itself the job commits the regenerated README.
       - name: Run helm-docs
         uses: losisin/helm-docs-github-action@v2
         with:
-          git-push: true 
+          fail-on-diff: ${{ github.event.pull_request.head.repo.fork == true }}
+          git-push: ${{ github.event.pull_request.head.repo.fork != true }}
+      - name: Explain how to fix the README
+        if: ${{ failure() && github.event.pull_request.head.repo.fork == true }}
+        run: |
+          echo "::error::chart/README.md is out of date. Regenerate it from the repository root and commit it:" \
+            "docker run --rm -u \"\$(id -u)\" -v \"\$(pwd):/helm-docs\" -w /helm-docs jnorwood/helm-docs:v1.14.2" \
+            "--values-file values.yaml --output-file README.md --chart-search-root . --template-files README.md.gotmpl"
