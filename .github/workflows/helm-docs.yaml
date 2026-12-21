@@ -37,7 +37,8 @@ jobs:
           fail-on-diff: ${{ github.event.pull_request.head.repo.fork == true }}
           git-push: ${{ github.event.pull_request.head.repo.fork != true }}
       - name: Explain how to fix the README
-        if: ${{ steps.helm-docs.outcome == 'failure' && github.event.pull_request.head.repo.fork == true }}
+        # failure() is needed: without a status function an if condition implies success() and the step would be skipped.
+        if: ${{ failure() && steps.helm-docs.outcome == 'failure' && github.event.pull_request.head.repo.fork == true }}
         run: |
           echo "::error::The helm-docs step failed. If its log says that chart/README.md has changed, the README is out of date." \
             "Regenerate it from the repository root and commit it:" \
