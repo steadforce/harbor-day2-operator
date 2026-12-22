@@ -21,12 +21,13 @@ env:
 
 jobs:
   push:
-    name: Push with Helm ${{ matrix.helm }}
+    name: Push with Helm ${{ matrix.helm }} (${{ matrix.repeat }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         helm: [v3.15.2, v3.22.2, v4.3.3]
+        repeat: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -46,7 +47,7 @@ jobs:
       - name: Package chart with a throw-away version
         run: |
           helm version
-          version="0.0.0-debug.${GITHUB_RUN_ID}.${{ matrix.helm }}"
+          version="0.0.0-debug.${GITHUB_RUN_ID}.${{ matrix.helm }}.${{ matrix.repeat }}"
           helm package "$CHART_DIR" --version "$version" --app-version "$version"
           ls -l ./*.tgz
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -66,6 +67,7 @@ jobs:
           redact < push.log
           echo "::endgroup::"
           echo "helm push exit code: $rc, took $(echo "$end - $start" | bc) s"
+          echo "GHCR edge regions seen: $(grep -oE 'Edge-Region[^a-z]*[a-z0-9]+' push.log | grep -oE '[a-z0-9]+$' | sort | uniq -c | tr '\n' ' ')"
 
           # Registry view, status codes only. A short-lived pull token is requested and masked.
           repo="${GITHUB_REPOSITORY_OWNER}/${CHART_DIR}/harbor-day2-operator"
