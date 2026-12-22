@@ -88,3 +88,73 @@ jobs:
             echo "[+${elapsed}s after the push] HEAD manifest by tag ${VERSION}: ${by_tag}, by digest: ${by_digest}"
           done
           exit "$rc"
+
+  real-artifact:
+    name: Push the real 2.0.13 package with --debug
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.22.2
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The chart package of the failed release run, byte for byte
+      - name: Download the chart package of the release run
+        uses: actions/download-artifact@v8
+        with:
+          name: helm-chart
+          run-id: 51085865034
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the version
+        run: |
+          ls -l ./*.tgz
+          echo "VERSION=2.0.13" >> "$GITHUB_ENV"
+
+      - name: Push with --debug and probe the registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          redact() { sed -E 's/(Bearer|Basic) [A-Za-z0-9._~+\/=-]+/\1 REDACTED/Ig'; }
+          dest="oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER}/${CHART_DIR}"
+          echo "::group::helm push --debug (${dest})"
+          start=$(date +%s.%N)
+          helm push --debug ./*.tgz "$dest" > push.log 2>&1
+          rc=$?
+          end=$(date +%s.%N)
+          redact < push.log
+          echo "::endgroup::"
+          echo "helm push exit code: $rc, took $(echo "$end - $start" | bc) s"
+          echo "GHCR edge regions seen: $(grep -oE 'Edge-Region[^a-z]*[a-z0-9]+' push.log | grep -oE '[a-z0-9]+$' | sort | uniq -c | tr '\n' ' ')"
+
+          # Registry view, status codes only. A short-lived pull token is requested and masked.
+          repo="${GITHUB_REPOSITORY_OWNER}/${CHART_DIR}/harbor-day2-operator"
+          tk=$(curl -s -u "${GITHUB_ACTOR}:${GH_TOKEN}" "https://${REGISTRY}/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -r .token)
+          echo "::add-mask::$tk"
+          accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json"
+          digest=$(grep -oE 'sha256:[0-9a-f]{64}' push.log | tail -1)
+          echo "digest seen in the log: ${digest:-none}"
+          elapsed=0
+          for i in 0 2 3 5 10 20 40; do
+            sleep "$i"
+            elapsed=$((elapsed + i))
+            by_tag=$(curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "https://${REGISTRY}/v2/${repo}/manifests/${VERSION}")
+            by_digest=n/a
+            if [ -n "$digest" ]; then
+              by_digest=$(curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "https://${REGISTRY}/v2/${repo}/manifests/${digest}")
+            fi
+            echo "[+${elapsed}s after the push] HEAD manifest by tag ${VERSION}: ${by_tag}, by digest: ${by_digest}"
+          done
+          exit "$rc"
