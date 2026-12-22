@@ -1,0 +1,88 @@
+name: Debug Helm push to GHCR
+
+# TEMPORARY, do not merge. Investigates why `helm push` to ghcr.io/steadforce/chart fails with
+# `failed to perform "Tag" on destination: sha256:...: not found` (release v2.0.13 and, once, v2.0.12).
+# Runs only on a push to the branch `debug-helm-push`. It pushes throw-away chart versions
+# (0.0.0-debug.<run id>.<helm version>) with several Helm versions, logs the push with --debug (bearer and
+# basic credentials are replaced) and then asks the registry for the tag and the digest several times.
+
+on:
+  push:
+    branches:
+      - debug-helm-push
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  CHART_DIR: chart
+
+jobs:
+  push:
+    name: Push with Helm ${{ matrix.helm }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        helm: [v3.15.2, v3.22.2, v4.3.3]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: ${{ matrix.helm }}
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package chart with a throw-away version
+        run: |
+          helm version
+          version="0.0.0-debug.${GITHUB_RUN_ID}.${{ matrix.helm }}"
+          helm package "$CHART_DIR" --version "$version" --app-version "$version"
+          ls -l ./*.tgz
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Push with --debug and probe the registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          redact() { sed -E 's/(Bearer|Basic) [A-Za-z0-9._~+\/=-]+/\1 REDACTED/Ig'; }
+          dest="oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER}/${CHART_DIR}"
+          echo "::group::helm push --debug (${dest})"
+          start=$(date +%s.%N)
+          helm push --debug ./*.tgz "$dest" > push.log 2>&1
+          rc=$?
+          end=$(date +%s.%N)
+          redact < push.log
+          echo "::endgroup::"
+          echo "helm push exit code: $rc, took $(echo "$end - $start" | bc) s"
+
+          # Registry view, status codes only. A short-lived pull token is requested and masked.
+          repo="${GITHUB_REPOSITORY_OWNER}/${CHART_DIR}/harbor-day2-operator"
+          tk=$(curl -s -u "${GITHUB_ACTOR}:${GH_TOKEN}" "https://${REGISTRY}/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -r .token)
+          echo "::add-mask::$tk"
+          accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json"
+          digest=$(grep -oE 'sha256:[0-9a-f]{64}' push.log | tail -1)
+          echo "digest seen in the log: ${digest:-none}"
+          elapsed=0
+          for i in 0 2 3 5 10 20 40; do
+            sleep "$i"
+            elapsed=$((elapsed + i))
+            by_tag=$(curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "https://${REGISTRY}/v2/${repo}/manifests/${VERSION}")
+            by_digest=n/a
+            if [ -n "$digest" ]; then
+              by_digest=$(curl -s -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "https://${REGISTRY}/v2/${repo}/manifests/${digest}")
+            fi
+            echo "[+${elapsed}s after the push] HEAD manifest by tag ${VERSION}: ${by_tag}, by digest: ${by_digest}"
+          done
+          exit "$rc"
