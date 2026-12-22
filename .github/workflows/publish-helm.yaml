@@ -261,8 +261,24 @@ jobs:
             exit 1
           fi
 
-          # An existing tag is only accepted when it already points to this manifest
-          existing=$(curl -sS -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "${base}/${version}" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+          # An existing tag is only accepted when it already points to this manifest. Only a 404 means "no such tag";
+          # any other answer without a digest (429, 5xx) stops the step instead of risking an overwrite.
+          code=$(curl -sS -I -o head.txt -w '%{http_code}' -H "Authorization: Bearer $tk" -H "Accept: $accept" "${base}/${version}")
+          existing=""
+          case "$code" in
+            404) ;;
+            200)
+              existing=$(tr -d '\r' < head.txt | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+              if [[ -z "$existing" ]]; then
+                echo "The registry answered 200 for the tag ${version} without a digest" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Looking up the tag ${version} returned HTTP ${code}, not changing it" >&2
+              exit 1
+              ;;
+          esac
           if [[ -n "$existing" && "$existing" != "$digest" ]]; then
             echo "The tag ${version} already points to ${existing}, not overwriting it" >&2
             exit 1
