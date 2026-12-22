@@ -29,6 +29,35 @@ def load_target_registries(path: str, logger: Logger) -> list[dict[str, Any]]:
         raise
 
 
+def to_registry_update(target_registry: dict[str, Any]) -> dict[str, Any]:
+    """Convert a registry configuration to the request body of ``PUT /registries/{id}``.
+
+    The configuration uses the shape of ``POST /registries`` with a nested ``credential`` object. The update
+    request has no such object: Harbor expects the flat fields ``access_key``, ``access_secret`` and
+    ``credential_type`` and silently ignores ``credential``. Without this conversion a changed password of an
+    existing registry is never applied.
+
+    Args:
+        target_registry: Registry configuration as in the registries file
+
+    Returns:
+        The configuration without ``credential``, with the credential in the flat fields of the update request
+    """
+    update = {
+        key: value for key, value in target_registry.items() if key != "credential"
+    }
+    credential = target_registry.get("credential")
+    if credential:
+        for source, target in (
+            ("access_key", "access_key"),
+            ("access_secret", "access_secret"),
+            ("type", "credential_type"),
+        ):
+            if source in credential:
+                update[target] = credential[source]
+    return update
+
+
 async def delete_unused_registries(
     client: Any,
     current_registry_map: dict[str, Any],
@@ -86,7 +115,8 @@ async def update_or_create_registries(
                     "Updating existing registry", extra={"registry": registry_name}
                 )
                 await client.update_registry(
-                    id=current_registry_map[registry_name].id, registry=target_registry
+                    id=current_registry_map[registry_name].id,
+                    registry=to_registry_update(target_registry),
                 )
                 if current_registry_map[registry_name].type != target_registry["type"]:
                     logger.info(
