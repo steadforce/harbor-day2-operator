@@ -170,6 +170,9 @@ If credentials are needed:
   ]
   ```
 
+The credential is applied on every synchronization, so a changed password in the configuration also reaches registries
+that already exist in Harbor.
+
 ### projects.json
 
 A list of projects and their metadata.
