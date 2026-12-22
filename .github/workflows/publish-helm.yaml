@@ -204,10 +204,82 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # GHCR sometimes answers 404 for a manifest that it accepted a moment before. `helm push` then uploads everything but
+      # stops with `failed to perform "Tag" on destination: sha256:...: not found` before it sets the tag (Helm 3.22 and 4.3
+      # alike; v2.0.12 and v2.0.13 failed this way). In that case the manifest is read back by its digest and tagged with
+      # a plain registry request, after the checks below. Any other error fails the step as before.
       - name: Push chart to registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Publishing Helm chart to ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.CHART_DIR }}"
-          helm push *.tgz oci://${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.CHART_DIR }}
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER}"
+          echo "Publishing Helm chart to ${REGISTRY}/${owner}/${CHART_DIR}"
+          pkgs=(./*.tgz)
+          if [[ "${#pkgs[@]}" != 1 ]]; then
+            echo "Expected exactly one chart package, found ${#pkgs[@]}" >&2
+            exit 1
+          fi
+          pkg="${pkgs[0]}"
+          if helm push "$pkg" "oci://${REGISTRY}/${owner}/${CHART_DIR}" 2>&1 | tee push.log; then
+            exit 0
+          fi
+          digest=$(sed -nE 's/.*failed to perform "Tag" on destination: (sha256:[0-9a-f]{64}): not found.*/\1/p' push.log | tail -1)
+          if [[ -z "$digest" ]]; then
+            echo "helm push failed with an error other than the missing tag, nothing more to try" >&2
+            exit 1
+          fi
+          echo "::warning::GHCR did not return the uploaded manifest ${digest}; tagging it with a registry request"
+
+          chart=$(helm show chart "$pkg" | sed -n 's/^name: //p')
+          version=$(helm show chart "$pkg" | sed -n 's/^version: //p')
+          repo="${owner}/${CHART_DIR}/${chart}"
+          base="https://${REGISTRY}/v2/${repo}/manifests"
+          accept="application/vnd.oci.image.manifest.v1+json"
+          tk=$(curl -fsS -u "${GITHUB_ACTOR}:${GH_TOKEN}" "https://${REGISTRY}/token?service=ghcr.io&scope=repository:${repo}:pull,push" | jq -r .token)
+          echo "::add-mask::$tk"
+
+          # The manifest becomes readable within seconds
+          ok=false
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS -H "Authorization: Bearer $tk" -H "Accept: $accept" -o manifest.json "${base}/${digest}"; then ok=true; break; fi
+            sleep 5
+          done
+          if [[ "$ok" != true ]]; then
+            echo "The manifest ${digest} cannot be read from the registry, it was not uploaded" >&2
+            exit 1
+          fi
+          if [[ "sha256:$(sha256sum manifest.json | cut -d' ' -f1)" != "$digest" ]]; then
+            echo "The manifest body does not match its digest ${digest}" >&2
+            exit 1
+          fi
+          # The manifest must carry the chart package of this run
+          want="sha256:$(sha256sum "$pkg" | cut -d' ' -f1)"
+          have=$(jq -r '.layers[] | select(.mediaType | test("helm.chart.content")) | .digest' manifest.json)
+          if [[ "$want" != "$have" ]]; then
+            echo "The chart layer ${have} of the manifest is not the package ${want}" >&2
+            exit 1
+          fi
+
+          # An existing tag is only accepted when it already points to this manifest
+          existing=$(curl -sS -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "${base}/${version}" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+          if [[ -n "$existing" && "$existing" != "$digest" ]]; then
+            echo "The tag ${version} already points to ${existing}, not overwriting it" >&2
+            exit 1
+          fi
+          if [[ -z "$existing" ]]; then
+            curl -fsS -X PUT -H "Authorization: Bearer $tk" -H "Content-Type: $accept" --data-binary @manifest.json -o /dev/null "${base}/${version}"
+          fi
+          for _ in 1 2 3; do
+            now=$(curl -sS -I -H "Authorization: Bearer $tk" -H "Accept: $accept" "${base}/${version}" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+            if [[ "$now" == "$digest" ]]; then
+              echo "Tag ${version} points to ${digest}"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "The tag ${version} does not point to ${digest}" >&2
+          exit 1
 
   # Announces manual releases (published GitHub release) in the Teams release channel. Builds called by the nightly
   # release workflow are announced there, and branch and pull request builds are not announced. The steps skip
