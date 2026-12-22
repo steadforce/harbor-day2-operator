@@ -37,7 +37,9 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   CHART_DIR: chart
-  HELM_VERSION: v3.12.3
+  # Helm version of the chart steps (lint, template, package), kept up to date by Renovate (customManagers in renovate.json).
+  # renovate: datasource=github-releases depName=helm/helm
+  HELM_VERSION: v3.22.2
 
 jobs:
   build:
