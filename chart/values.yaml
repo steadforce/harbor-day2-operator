@@ -47,7 +47,7 @@ affinity: {}
 # -- Pod annotations for the operator
 podAnnotations: {}
 
-# -- Deployment labels for the operator
+# -- Deployment configuration for the operator
 deployment:
   # -- Annotations to add to the deployment
   annotations: {}
